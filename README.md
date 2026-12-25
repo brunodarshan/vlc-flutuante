@@ -36,3 +36,7 @@ rm ~/.config/autostart/vlc-flutuante.desktop    # não iniciar mais no login
 - "Mostrar área de trabalho" (Meta+D) esconde também a miniatura.
 - Se o vídeo terminar em miniatura, o próximo aberto na mesma janela começa em tela cheia.
 - Requer `python3-gi`, `python3-dbus` e `gir1.2-wnck-3.0`.
+
+## Licença
+
+[MIT](LICENSE)
