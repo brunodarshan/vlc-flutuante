@@ -56,6 +56,27 @@ rm ~/.config/autostart/vlc-on-corner.desktop    # não iniciar mais no login
 - "Mostrar área de trabalho" (Meta+D) esconde também a miniatura.
 - Se o vídeo terminar em miniatura, o próximo aberto na mesma janela começa em tela cheia.
 
+## Expansão e contribuições
+
+Hoje o projeto é testado só em LXQt com Openbox, em X11. Contribuições são bem-vindas, em
+especial nestes pontos:
+
+- **Outros ambientes X11 (XFCE, MATE, Cinnamon):** a miniatura usa recursos padrão de janelas e
+  deve funcionar, mas falta testar. O que está preso ao LXQt é a instalação:
+  - `registrar-atalho` usa o serviço de atalhos do LXQt. Fora dele, o atalho precisa ser criado
+    nas configurações do sistema, com o comando `vlc-on-corner alternar`.
+  - `instalar.sh` para com erro quando esse serviço não existe; deveria avisar e continuar.
+  - O início automático é gerado com `OnlyShowIn=LXQt`.
+- **Wayland:** um programa comum não pode ver a janela ativa nem mover a janela de outro. Exige uma
+  implementação por ambiente, como uma extensão do GNOME Shell ou um script do KWin.
+- **Falha intermitente:** com o VLC maximizado, a miniatura já deixou de aparecer uma vez nos
+  testes. A causa é desconhecida; formas de reproduzir ajudam muito.
+- **Limites conhecidos:** os itens da seção acima.
+
+Para contribuir, abra uma issue ou um pull request. Ao relatar um problema, informe a distribuição,
+o ambiente gráfico, o gerenciador de janelas, a versão do VLC e se ele estava em tela cheia,
+maximizado ou em janela.
+
 ## Licença
 
 [MIT](LICENSE)
