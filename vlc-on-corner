@@ -1,14 +1,14 @@
 #!/usr/bin/python3
-"""Miniatura flutuante para o VLC em X11.
+"""VLC on Corner: miniatura flutuante para o VLC em X11.
 
 Ao sair do VLC com um vídeo tocando, a janela dele vira uma miniatura sempre
 visível no canto da tela. Truque: o VLC continua achando que está em tela cheia
 (por isso não mostra menus), mas o gerenciador de janelas a exibe pequena.
 
-  vlc-flutuante                    vigia (iniciado no login)
-  vlc-flutuante alternar           cancela a miniatura, ou cria uma
-  vlc-flutuante ampliar            volta ao tamanho original
-  vlc-flutuante registrar-atalho   registra o atalho global no LXQt
+  vlc-on-corner                    vigia (iniciado no login)
+  vlc-on-corner alternar           cancela a miniatura, ou cria uma
+  vlc-on-corner ampliar            volta ao tamanho original
+  vlc-on-corner registrar-atalho   registra o atalho global no LXQt
 """
 import argparse
 import ctypes
@@ -27,8 +27,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Wnck", "3.0")
 from gi.repository import Gdk, GdkX11, GLib, Gtk, Wnck  # noqa: E402
 
-NOME = "org.vlcflutuante"
-CAMINHO = "/org/vlcflutuante"
+NOME = "org.vlconcorner"
+CAMINHO = "/org/vlconcorner"
 ATALHO = "Control+Alt+V"
 DESCRICAO = "VLC: cancelar ou criar miniatura"
 MARGEM = 16
@@ -579,8 +579,8 @@ def registrar_atalho(bus):
                                            introspect=False),
                             "org.lxqt.global_key_shortcuts.daemon")
     # Não usar getMethodActionInfoById: no LXQt desta versão ele não responde.
-    for atalho, descricao, *_ in teclas.getAllActions(timeout=5).values():
-        if descricao == DESCRICAO:
+    for atalho, _descricao, _ligado, _tipo, alvo in teclas.getAllActions(timeout=5).values():
+        if alvo.startswith(NOME + " "):
             print(f"atalho já registrado: {atalho}")
             return 0
     usado, ident = teclas.addMethodAction(ATALHO, NOME, dbus.ObjectPath(CAMINHO), NOME,

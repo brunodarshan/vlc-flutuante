@@ -2,13 +2,13 @@
 # Instala para o usuário atual, inicia agora e a cada login.
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
-bin=~/.local/bin/vlc-flutuante
-install -Dm755 vlc-flutuante "$bin"
+bin=~/.local/bin/vlc-on-corner
+install -Dm755 vlc-on-corner "$bin"
 mkdir -p ~/.config/autostart
-cat > ~/.config/autostart/vlc-flutuante.desktop <<FIM
+cat > ~/.config/autostart/vlc-on-corner.desktop <<FIM
 [Desktop Entry]
 Type=Application
-Name=VLC flutuante
+Name=VLC on Corner
 Comment=Miniatura do VLC ao sair da janela
 Exec=$bin
 OnlyShowIn=LXQt;

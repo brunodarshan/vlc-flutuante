@@ -1,4 +1,4 @@
-# vlc-flutuante
+# VLC on Corner
 
 Ao sair do VLC com um vídeo tocando, ele continua em uma miniatura sempre visível no canto.
 Vale para trocar de janela, minimizar ou mudar de área de trabalho. Feito para LXQt em X11.
@@ -40,15 +40,15 @@ Vídeo pausado e música não viram miniatura.
 
 ## Ajustes
 
-Tamanho: acrescente `--largura 640` ao `Exec` de `~/.config/autostart/vlc-flutuante.desktop`.
+Tamanho: acrescente `--largura 640` ao `Exec` de `~/.config/autostart/vlc-on-corner.desktop`.
 O mínimo é 485, limite do próprio VLC. Reinstalar desfaz esse ajuste.
 
-Transição: os tempos estão em `SUMIR`, `SURGIR` e `DESLIZE`, no início de `vlc-flutuante`; edite e
+Transição: os tempos estão em `SUMIR`, `SURGIR` e `DESLIZE`, no início de `vlc-on-corner`; edite e
 reinstale. O esmaecimento precisa de um compositor (picom); sem ele, a miniatura só desliza.
 
 ```
-pkill -f bin/vlc-flutuante                      # desligar até o próximo login
-rm ~/.config/autostart/vlc-flutuante.desktop    # não iniciar mais no login
+pkill -f bin/vlc-on-corner                      # desligar até o próximo login
+rm ~/.config/autostart/vlc-on-corner.desktop    # não iniciar mais no login
 ```
 
 ## Limites
