@@ -1,0 +1,637 @@
+#!/usr/bin/python3
+"""Miniatura flutuante para o VLC em X11.
+
+Ao sair do VLC com um vídeo tocando, a janela dele vira uma miniatura sempre
+visível no canto da tela. Truque: o VLC continua achando que está em tela cheia
+(por isso não mostra menus), mas o gerenciador de janelas a exibe pequena.
+
+  vlc-flutuante                    vigia (iniciado no login)
+  vlc-flutuante alternar           cancela a miniatura, ou cria uma
+  vlc-flutuante ampliar            volta ao tamanho original
+  vlc-flutuante registrar-atalho   registra o atalho global no LXQt
+"""
+import argparse
+import ctypes
+import signal
+import sys
+import time
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+import gi
+
+gi.require_version("Gdk", "3.0")
+gi.require_version("GdkX11", "3.0")
+gi.require_version("Gtk", "3.0")
+gi.require_version("Wnck", "3.0")
+from gi.repository import Gdk, GdkX11, GLib, Gtk, Wnck  # noqa: E402
+
+NOME = "org.vlcflutuante"
+CAMINHO = "/org/vlcflutuante"
+ATALHO = "Control+Alt+V"
+DESCRICAO = "VLC: cancelar ou criar miniatura"
+MARGEM = 16
+ALTURA_BARRA = 34
+SUMIR = 0.07       # segundos
+SURGIR = 0.16
+DESLIZE = 48       # pixels que a miniatura sobe ao surgir
+
+MPRIS = "org.mpris.MediaPlayer2"
+PLAYER = MPRIS + ".Player"
+
+CSS = b"""
+#barra { background: #1b1b1b; }
+#barra button { background: transparent; border: none; box-shadow: none;
+                color: #fff; padding: 0 10px; min-height: 34px; }
+#barra button:hover { background: #505050; }
+#barra button.cancelar:hover { background: #c62828; }
+"""
+
+
+class Player:
+    """Controle de uma instância do VLC pelo D-Bus (MPRIS)."""
+
+    def __init__(self, bus, nome):
+        self.obj = bus.get_object(nome, "/org/mpris/MediaPlayer2", introspect=False)
+
+    @classmethod
+    def do_processo(cls, bus, pid):
+        for nome in bus.list_names():
+            if nome.startswith(MPRIS + ".vlc"):
+                try:
+                    if bus.call_blocking("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                         "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                         "s", (nome,)) == pid:
+                        return cls(bus, nome)
+                except dbus.DBusException:
+                    pass
+        return None
+
+    def _get(self, iface, prop):
+        try:
+            return self.obj.Get(iface, prop, dbus_interface=dbus.PROPERTIES_IFACE, timeout=1)
+        except dbus.DBusException:
+            return None
+
+    @property
+    def estado(self):
+        return self._get(PLAYER, "PlaybackStatus")
+
+    @property
+    def tela_cheia(self):
+        return bool(self._get(MPRIS, "Fullscreen"))
+
+    @tela_cheia.setter
+    def tela_cheia(self, valor):
+        try:
+            self.obj.Set(MPRIS, "Fullscreen", dbus.Boolean(valor, variant_level=1),
+                         dbus_interface=dbus.PROPERTIES_IFACE, timeout=1)
+        except dbus.DBusException:
+            pass
+
+    def comando(self, nome):
+        try:
+            self.obj.get_dbus_method(nome, PLAYER)(timeout=1)
+        except dbus.DBusException:
+            pass
+
+
+def esperar(condicao, limite=1.0):
+    """Processa eventos até a condição valer; devolve se ela valeu."""
+    fim = time.monotonic() + limite
+    while True:
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        if condicao():
+            return True
+        if time.monotonic() > fim:
+            return False
+        time.sleep(0.01)
+
+
+class Xlib:
+    """O que o GDK não faz em janelas de outros programas."""
+
+    def __init__(self):
+        x = self.x = ctypes.CDLL("libX11.so.6")
+        x.XOpenDisplay.restype = ctypes.c_void_p
+        x.XInternAtom.restype = ctypes.c_ulong
+        x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+                                      ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                      ctypes.c_void_p, ctypes.c_int]
+        x.XDeleteProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong]
+        x.XQueryTree.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 4
+        x.XFree.argtypes = [ctypes.c_void_p]
+        x.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x.XSetErrorHandler.restype = ctypes.c_void_p
+        x.XSetErrorHandler.argtypes = [ctypes.c_void_p]
+        # A janela pode fechar no meio da animação; o padrão da Xlib é encerrar o processo.
+        self.tratador = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(
+            lambda *_: 0)
+        self.dpy = x.XOpenDisplay(None)
+        self.atomo = x.XInternAtom(self.dpy, b"_NET_WM_WINDOW_OPACITY", 0)
+
+    def tem_video(self, xid):
+        """A saída de vídeo do VLC é uma subjanela criada por outra conexão X."""
+        velho = self.x.XSetErrorHandler(ctypes.cast(self.tratador, ctypes.c_void_p))
+        try:
+            fila = [xid]
+            while fila:
+                raiz, pai = ctypes.c_ulong(), ctypes.c_ulong()
+                filhas, n = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+                if self.x.XQueryTree(self.dpy, fila.pop(), ctypes.byref(raiz), ctypes.byref(pai),
+                                     ctypes.byref(filhas), ctypes.byref(n)) and filhas:
+                    ids = filhas[:n.value]
+                    self.x.XFree(filhas)
+                    # Os bits acima do 21º identificam a conexão dona da janela.
+                    if any(i >> 21 != xid >> 21 for i in ids):
+                        return True
+                    fila += ids
+            return False
+        finally:
+            self.x.XSetErrorHandler(velho)
+
+    def opacidade(self, xid, valor):
+        """valor de 0 a 1; em 1 a propriedade é removida. Sem compositor não tem efeito."""
+        velho = self.x.XSetErrorHandler(ctypes.cast(self.tratador, ctypes.c_void_p))
+        if valor >= 1:
+            self.x.XDeleteProperty(self.dpy, xid, self.atomo)
+        else:
+            dado = ctypes.c_ulong(int(max(0, valor) * 0xFFFFFFFF))
+            self.x.XChangeProperty(self.dpy, xid, self.atomo, 6, 32, 0,  # 6 = CARDINAL
+                                   ctypes.byref(dado), 1)
+        self.x.XSync(self.dpy, 0)
+        self.x.XSetErrorHandler(velho)
+
+
+def animar(duracao, passo):
+    """Chama passo(0..1), desacelerando no fim."""
+    inicio = time.monotonic()
+    t = 0
+    while t < 1:
+        t = min(1, (time.monotonic() - inicio) / duracao)
+        passo(1 - (1 - t) ** 3)
+        esperar(lambda: False, 0.012)
+
+
+class Barra(Gtk.Window):
+    """Botões sobre a miniatura, mais uma camada invisível que recebe o mouse.
+
+    A camada impede que o VLC veja o mouse (ele abriria os controles de tela
+    cheia) e permite arrastar a miniatura por qualquer ponto.
+    """
+
+    def __init__(self, vigia):
+        super().__init__(type=Gtk.WindowType.POPUP)
+        self.vigia = vigia
+        self.pegada = None
+        self.duplo = False
+        self.set_name("barra")
+        caixa = Gtk.Box()
+        self.add(caixa)
+        self.pausar = self._botao("media-playback-pause-symbolic", "Pausar ou continuar",
+                                  vigia.pausar_ou_tocar)
+        ampliar = self._botao("view-fullscreen-symbolic", "Voltar ao tamanho original",
+                              vigia.ampliar)
+        cancelar = self._botao("window-close-symbolic", "Cancelar a miniatura (Ctrl+Alt+V)",
+                               vigia.cancelar)
+        cancelar.get_style_context().add_class("cancelar")
+        caixa.pack_start(self.pausar, False, False, 0)
+        caixa.pack_end(cancelar, False, False, 0)
+        caixa.pack_end(ampliar, False, False, 0)
+        caixa.show_all()
+        self.realize()
+
+        attr = Gdk.WindowAttr()
+        attr.window_type = Gdk.WindowType.TOPLEVEL
+        attr.wclass = Gdk.WindowWindowClass.INPUT_ONLY
+        attr.override_redirect = True
+        attr.x = attr.y = 0
+        attr.width = attr.height = 1
+        attr.event_mask = (Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE_MASK
+                           | Gdk.EventMask.BUTTON_MOTION_MASK)
+        self.camada = Gdk.Window.new(
+            None, attr,
+            Gdk.WindowAttributesType.X | Gdk.WindowAttributesType.Y
+            | Gdk.WindowAttributesType.NOREDIR)
+        self.register_window(self.camada)
+        self.connect("button-press-event", self._apertar)
+        self.connect("motion-notify-event", self._mover)
+        self.connect("button-release-event", self._soltar)
+
+    @staticmethod
+    def _botao(icone, dica, acao):
+        b = Gtk.Button.new_from_icon_name(icone, Gtk.IconSize.BUTTON)
+        b.set_tooltip_text(dica)
+        b.connect("clicked", lambda _: acao())
+        return b
+
+    def _apertar(self, _w, ev):
+        if ev.window != self.camada or ev.button != 1:
+            return False
+        if ev.type == Gdk.EventType._2BUTTON_PRESS:
+            # Age só ao soltar: se a camada sumir antes, o VLC recebe o resto do clique.
+            self.pegada = None
+            self.duplo = True
+        else:
+            x, y, _, _ = self.vigia.retangulo
+            self.pegada = (ev.x_root - x, ev.y_root - y)
+        return True
+
+    def _mover(self, _w, ev):
+        if self.pegada:
+            self.vigia.posicionar(int(ev.x_root - self.pegada[0]), int(ev.y_root - self.pegada[1]))
+            return True
+        return False
+
+    def _soltar(self, _w, _ev):
+        self.pegada = None
+        if self.duplo:
+            self.duplo = False
+            GLib.idle_add(self.vigia.ampliar)
+        return False
+
+    def acompanhar(self, x, y, largura, altura):
+        self.camada.move_resize(x, y, largura, altura)
+        self.resize(largura, ALTURA_BARRA)
+        self.move(x, y)
+
+    def ativar(self):
+        self.camada.show()
+        self.camada.raise_()
+
+    def desativar(self):
+        self.pegada = None
+        self.camada.hide()
+        self.hide()
+
+    def atualizar(self, tocando, mouse_em_cima):
+        icone = "media-playback-pause-symbolic" if tocando else "media-playback-start-symbolic"
+        self.pausar.get_image().set_from_icon_name(icone, Gtk.IconSize.BUTTON)
+        if mouse_em_cima and not self.get_visible():
+            self.show()
+            self.get_window().raise_()
+        elif not mouse_em_cima and self.get_visible():
+            self.hide()
+
+
+class Vigia:
+    def __init__(self, bus, largura):
+        self.bus = bus
+        self.tamanho = (largura, round(largura * 9 / 16))
+        self.posicao = None      # última posição escolhida ao arrastar
+        self.janela = None       # janela do VLC que está em miniatura
+        self.player = None
+        self.antes = None        # como restaurar a janela
+        self.ultima_vlc = None   # última janela principal do VLC que teve o foco
+        self.foco = None         # janela que deve ter o foco no lugar do VLC
+        self.assentar_ate = 0
+        self.ignorar_foco = False  # não há outra janela: o VLC fica com o foco
+        self.ocupado = False
+        self.pendente = 0
+        self.parado = 0
+        self.xlib = Xlib()
+        self.barra = Barra(self)
+        self.tela = Wnck.Screen.get_default()
+        self.tela.force_update()
+        self.tela.connect("active-window-changed", lambda *_: self.agendar())
+        self.tela.connect("window-closed", self._fechada)
+        self.agendar()
+
+    # --- foco -----------------------------------------------------------
+
+    @staticmethod
+    def eh_vlc(janela):
+        return (janela is not None and (janela.get_class_group_name() or "").lower() == "vlc"
+                and janela.get_window_type() == Wnck.WindowType.NORMAL)
+
+    def agendar(self):
+        # O foco passa por estados intermediários; decide só quando assentar.
+        if self.pendente:
+            GLib.source_remove(self.pendente)
+        self.pendente = GLib.timeout_add(90, self._avaliar)
+
+    def _avaliar(self):
+        if self.ocupado:
+            return True
+        self.pendente = 0
+        ativa = self.tela.get_active_window()
+        if self.janela:
+            # A camada absorve os cliques, então foco no VLC só vem da barra
+            # de tarefas ou do Alt+Tab: a pessoa quer o vídeo de volta.
+            if ativa == self.janela:
+                if time.monotonic() < self.assentar_ate:
+                    # Ao mudar de estado, o próprio VLC às vezes puxa o foco atrasado.
+                    if self.foco:
+                        self.foco.activate(self._hora())
+                        self.agendar()
+                    else:
+                        self.ignorar_foco = True
+                elif not self.ignorar_foco:
+                    self.ampliar()
+            else:
+                self.ignorar_foco = False
+        elif self.eh_vlc(ativa):
+            self.ultima_vlc = ativa
+        elif self.ultima_vlc:
+            vlc = self.ultima_vlc
+            if ativa is None or ativa.get_pid() != vlc.get_pid():
+                self.ultima_vlc = None
+                player = Player.do_processo(self.bus, vlc.get_pid())
+                if player and player.estado == "Playing":
+                    self.miniaturizar(vlc, player)
+        return False
+
+    def _fechada(self, _tela, janela):
+        if janela == self.ultima_vlc:
+            self.ultima_vlc = None
+        if janela == self.foco:
+            self.foco = self._outro_foco(self.janela) if self.janela else None
+        if janela == self.janela:
+            self.janela = None
+            self.barra.desativar()
+
+    # --- miniatura ------------------------------------------------------
+
+    def _sumir(self, janela):
+        xid = janela.get_xid()
+        animar(SUMIR, lambda t: self.xlib.opacidade(xid, 1 - t))
+
+    def _surgir(self, janela, mover=None):
+        xid = janela.get_xid()
+
+        def passo(t):
+            if mover and self.janela == janela:
+                mover(t)
+            self.xlib.opacidade(xid, t)
+        animar(SURGIR, passo)
+
+    @staticmethod
+    def _decorar(janela, sim):
+        gdk = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(),
+                                                       janela.get_xid())
+        if gdk:
+            gdk.set_decorations(Gdk.WMDecoration.ALL if sim else Gdk.WMDecoration(0))
+
+    def miniaturizar(self, janela, player):
+        if self.ocupado or self.janela or not self.xlib.tem_video(janela.get_xid()):
+            return
+        self.ocupado = True
+        try:
+            self.foco = self._outro_foco(janela)
+            minimizada = janela.is_minimized()
+            if minimizada:
+                self.xlib.opacidade(janela.get_xid(), 0)
+                janela.unminimize(self._hora())
+                esperar(lambda: not janela.is_minimized())
+            antes = {"tela_cheia": player.tela_cheia, "maximizada": janela.is_maximized(),
+                     "geometria": janela.get_geometry()}
+            if not minimizada:
+                self._sumir(janela)
+            if not antes["tela_cheia"]:
+                player.tela_cheia = True
+            if not esperar(janela.is_fullscreen):
+                if not antes["tela_cheia"]:
+                    player.tela_cheia = False
+                if minimizada:
+                    janela.minimize()
+                return
+            self.janela, self.player, self.antes, self.parado = janela, player, antes, 0
+            janela.set_fullscreen(False)
+            esperar(lambda: not janela.is_fullscreen())
+            self._decorar(janela, False)
+            janela.make_above()
+            janela.pin()
+            destino = self.posicao or self._canto()
+            # A borda sai de forma assíncrona e encolhe a janela; insiste até assentar.
+            certas = 0
+            for _ in range(25):
+                if self.janela != janela:
+                    return  # fechada no meio do caminho
+                if janela.is_maximized():  # só aparece depois de sair da tela cheia
+                    janela.unmaximize()
+                self.posicionar(*destino)
+                esperar(lambda: False, 0.025)
+                certas = certas + 1 if tuple(janela.get_geometry()) == self.retangulo else 0
+                if certas == 2:
+                    break
+            if self.foco:
+                self.foco.activate(self._hora())
+            esperar(lambda: self.tela.get_active_window() != janela, 0.3)
+            x, y = destino
+            self._surgir(janela, lambda t: self.posicionar(x, round(y + DESLIZE * (1 - t))))
+            if self.janela != janela:
+                return
+            self.barra.ativar()
+            self.ignorar_foco = False
+            self.assentar_ate = time.monotonic() + 0.8
+            self.agendar()
+            GLib.timeout_add(200, self._acompanhar, janela)
+        finally:
+            self.xlib.opacidade(janela.get_xid(), 1)
+            self.ocupado = False
+
+    def _outro_foco(self, vlc):
+        """A janela ativa ou, se for o VLC, a que está logo abaixo dele."""
+        ativa = self.tela.get_active_window()
+        if ativa and ativa != vlc:
+            return ativa
+        area = self.tela.get_active_workspace()
+        for j in reversed(self.tela.get_windows_stacked()):
+            if (j != vlc and not j.is_minimized() and (area is None or j.is_on_workspace(area))
+                    and j.get_window_type() in (Wnck.WindowType.NORMAL, Wnck.WindowType.DESKTOP)):
+                return j
+        return None
+
+    def _canto(self):
+        display = Gdk.Display.get_default()
+        monitor = display.get_primary_monitor() or display.get_monitor(0)
+        a = monitor.get_workarea()
+        return (a.x + a.width - self.tamanho[0] - MARGEM, a.y + a.height - self.tamanho[1] - MARGEM)
+
+    def posicionar(self, x, y):
+        largura, altura = self.tamanho
+        x = max(0, min(x, self.tela.get_width() - largura))
+        y = max(0, min(y, self.tela.get_height() - altura))
+        if self.barra.pegada:
+            self.posicao = (x, y)
+        self.retangulo = (x, y, largura, altura)
+        m = Wnck.WindowMoveResizeMask
+        self.janela.set_geometry(Wnck.WindowGravity.STATIC, m.X | m.Y | m.WIDTH | m.HEIGHT,
+                                 x, y, largura, altura)
+        self.barra.acompanhar(x, y, largura, altura)
+
+    def _acompanhar(self, janela):
+        if self.janela != janela:
+            return False
+        if self.ocupado:
+            return True
+        estado = self.player.estado
+        # Entre dois itens da lista o VLC para por um instante; só vale se persistir.
+        if estado in ("Playing", "Paused") and self.player.tela_cheia:
+            self.parado = 0
+        else:
+            self.parado += 1
+            if self.parado >= 5:
+                self._desfazer(minimizar=True)
+                return False
+        if not self.barra.pegada and tuple(janela.get_geometry()) != self.retangulo:
+            self.posicionar(*self.retangulo[:2])
+        _, mx, my, _ = Gdk.get_default_root_window().get_pointer()
+        x, y, largura, altura = self.retangulo
+        em_cima = x <= mx < x + largura and y <= my < y + altura
+        self.barra.atualizar(estado == "Playing", em_cima or bool(self.barra.pegada))
+        return True
+
+    def _desfazer(self, minimizar):
+        janela, antes = self.janela, self.antes
+        self.ocupado = True
+        try:
+            self.janela = None
+            self.barra.desativar()
+            self._sumir(janela)
+            if minimizar and antes["tela_cheia"]:
+                janela.minimize()  # antes de crescer, para não piscar na tela
+            self._decorar(janela, True)
+            janela.unmake_above()
+            janela.unpin()
+            if antes["tela_cheia"] and self.player.tela_cheia:
+                janela.set_fullscreen(True)
+            else:
+                self.player.tela_cheia = False
+                esperar(lambda: not self.player.tela_cheia)
+                esperar(lambda: False, 0.08)  # o VLC reaplica a própria geometria
+                if antes["maximizada"]:
+                    janela.maximize()
+                elif not antes["tela_cheia"]:
+                    m = Wnck.WindowMoveResizeMask
+                    janela.set_geometry(Wnck.WindowGravity.STATIC,
+                                        m.X | m.Y | m.WIDTH | m.HEIGHT, *antes["geometria"])
+            if minimizar:
+                janela.minimize()
+            else:
+                janela.activate(self._hora())
+            esperar(lambda: False, 0.04)
+            if not minimizar:
+                self._surgir(janela)
+        finally:
+            self.xlib.opacidade(janela.get_xid(), 1)
+            self.ocupado = False
+        self.ultima_vlc = None if minimizar else janela
+
+    @staticmethod
+    def _hora():
+        return GdkX11.x11_get_server_time(Gdk.get_default_root_window())
+
+    # --- ações ----------------------------------------------------------
+
+    def pausar_ou_tocar(self):
+        if self.janela:
+            self.player.comando("PlayPause")
+
+    def ampliar(self):
+        if self.janela and not self.ocupado:
+            self._desfazer(minimizar=False)
+
+    def cancelar(self):
+        if self.janela and not self.ocupado:
+            self.player.comando("Pause")
+            self._desfazer(minimizar=True)
+
+    def alternar(self):
+        if self.ocupado:
+            return
+        if self.janela:
+            self.cancelar()
+            return
+        ativa = self.tela.get_active_window()
+        abertas = [j for j in reversed(self.tela.get_windows_stacked()) if self.eh_vlc(j)]
+        if self.eh_vlc(ativa):
+            abertas.insert(0, ativa)
+        for janela in abertas:
+            player = Player.do_processo(self.bus, janela.get_pid())
+            if player and player.estado in ("Playing", "Paused"):
+                self.miniaturizar(janela, player)
+                if self.janela:
+                    player.comando("Play")
+                return
+
+
+class Servico(dbus.service.Object):
+    def __init__(self, bus, vigia):
+        super().__init__(bus, CAMINHO)
+        self.vigia = vigia
+
+    # idle_add: responde na hora e age depois, sem segurar quem chamou.
+    @dbus.service.method(NOME)
+    def alternar(self):
+        GLib.idle_add(self.vigia.alternar)
+
+    @dbus.service.method(NOME)
+    def ampliar(self):
+        GLib.idle_add(self.vigia.ampliar)
+
+
+def registrar_atalho(bus):
+    teclas = dbus.Interface(bus.get_object("org.lxqt.global_key_shortcuts", "/daemon",
+                                           introspect=False),
+                            "org.lxqt.global_key_shortcuts.daemon")
+    # Não usar getMethodActionInfoById: no LXQt desta versão ele não responde.
+    for atalho, descricao, *_ in teclas.getAllActions(timeout=5).values():
+        if descricao == DESCRICAO:
+            print(f"atalho já registrado: {atalho}")
+            return 0
+    usado, ident = teclas.addMethodAction(ATALHO, NOME, dbus.ObjectPath(CAMINHO), NOME,
+                                          "alternar", DESCRICAO, timeout=5)
+    if not ident:
+        print("o LXQt recusou o atalho", file=sys.stderr)
+        return 1
+    print(f"atalho registrado: {usado}")
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("acao", nargs="?", choices=["alternar", "ampliar", "registrar-atalho"])
+    p.add_argument("--largura", type=int, default=485,
+                   help="largura da miniatura em pixels (o VLC não aceita menos de 485)")
+    args = p.parse_args()
+
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SessionBus()
+    if args.acao == "registrar-atalho":
+        return registrar_atalho(bus)
+    if args.acao:
+        if not bus.name_has_owner(NOME):
+            print("o vigia não está rodando", file=sys.stderr)
+            return 1
+        bus.get_object(NOME, CAMINHO).get_dbus_method(args.acao, NOME)()
+        return 0
+
+    if not isinstance(Gdk.Display.get_default(), GdkX11.X11Display):
+        print("requer uma sessão X11", file=sys.stderr)
+        return 1
+    if bus.request_name(NOME, dbus.bus.NAME_FLAG_DO_NOT_QUEUE) != 1:
+        print("já está rodando", file=sys.stderr)
+        return 1
+    css = Gtk.CssProvider()
+    css.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    vigia = Vigia(bus, max(485, args.largura))
+    _servico = Servico(bus, vigia)
+
+    def sair():
+        vigia.ampliar()  # não deixa o VLC preso em miniatura
+        Gtk.main_quit()
+    for s in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, s, sair)
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
