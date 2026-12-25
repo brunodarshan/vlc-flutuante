@@ -22,7 +22,7 @@ Testado no Lubuntu 26.04 com LXQt, Openbox 3.6, VLC 3.0.23 e Python 3.14.
 ## Instalação
 
 ```
-./instalar.sh
+./install.sh
 ```
 
 ## Uso
@@ -40,10 +40,10 @@ Vídeo pausado e música não viram miniatura.
 
 ## Ajustes
 
-Tamanho: acrescente `--largura 640` ao `Exec` de `~/.config/autostart/vlc-on-corner.desktop`.
+Tamanho: acrescente `--width 640` ao `Exec` de `~/.config/autostart/vlc-on-corner.desktop`.
 O mínimo é 485, limite do próprio VLC. Reinstalar desfaz esse ajuste.
 
-Transição: os tempos estão em `SUMIR`, `SURGIR` e `DESLIZE`, no início de `vlc-on-corner`; edite e
+Transição: os tempos estão em `FADE_OUT`, `FADE_IN` e `SLIDE`, no início de `vlc-on-corner`; edite e
 reinstale. O esmaecimento precisa de um compositor (picom); sem ele, a miniatura só desliza.
 
 ```
@@ -63,9 +63,9 @@ especial nestes pontos:
 
 - **Outros ambientes X11 (XFCE, MATE, Cinnamon):** a miniatura usa recursos padrão de janelas e
   deve funcionar, mas falta testar. O que está preso ao LXQt é a instalação:
-  - `registrar-atalho` usa o serviço de atalhos do LXQt. Fora dele, o atalho precisa ser criado
-    nas configurações do sistema, com o comando `vlc-on-corner alternar`.
-  - `instalar.sh` para com erro quando esse serviço não existe; deveria avisar e continuar.
+  - `register-shortcut` usa o serviço de atalhos do LXQt. Fora dele, o atalho precisa ser criado
+    nas configurações do sistema, com o comando `vlc-on-corner toggle`.
+  - `install.sh` para com erro quando esse serviço não existe; deveria avisar e continuar.
   - O início automático é gerado com `OnlyShowIn=LXQt`.
 - **Wayland:** um programa comum não pode ver a janela ativa nem mover a janela de outro. Exige uma
   implementação por ambiente, como uma extensão do GNOME Shell ou um script do KWin.
