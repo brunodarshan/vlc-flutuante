@@ -3,9 +3,29 @@
 Ao sair do VLC com um vídeo tocando, ele continua em uma miniatura sempre visível no canto.
 Vale para trocar de janela, minimizar ou mudar de área de trabalho. Feito para LXQt em X11.
 
+## Requisitos
+
+- Sessão X11 (não funciona em Wayland)
+- VLC 3, com a interface padrão (Qt) e o controle por D-Bus ativo, como já vem no Ubuntu
+- Python 3 com PyGObject, dbus-python, GTK 3 e Wnck 3
+- LXQt, para o atalho de teclado e o início automático
+- Opcional: um compositor, como o picom, para o esmaecimento
+
+No Ubuntu, Lubuntu ou Debian:
+
+```
+sudo apt install vlc python3-gi python3-dbus gir1.2-gtk-3.0 gir1.2-wnck-3.0 picom
+```
+
+Testado no Lubuntu 26.04 com LXQt, Openbox 3.6, VLC 3.0.23 e Python 3.14.
+
+## Instalação
+
 ```
 ./instalar.sh
 ```
+
+## Uso
 
 | Ação | Como |
 |---|---|
@@ -35,7 +55,6 @@ rm ~/.config/autostart/vlc-flutuante.desktop    # não iniciar mais no login
 
 - "Mostrar área de trabalho" (Meta+D) esconde também a miniatura.
 - Se o vídeo terminar em miniatura, o próximo aberto na mesma janela começa em tela cheia.
-- Requer `python3-gi`, `python3-dbus` e `gir1.2-wnck-3.0`.
 
 ## Licença
 
