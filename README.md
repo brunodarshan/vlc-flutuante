@@ -1,84 +1,87 @@
 # VLC on Corner
 
-Ao sair do VLC com um vídeo tocando, ele continua em uma miniatura sempre visível no canto.
-Vale para trocar de janela, minimizar ou mudar de área de trabalho. Feito para LXQt em X11.
+When you leave VLC while a video is playing, it keeps going in an always-visible miniature in the
+corner of the screen. It works when you switch windows, minimize or change workspaces. Built for
+LXQt on X11.
 
-![Demonstração: o vídeo vira miniatura ao trocar de janela, é arrastado, cancelado, recuperado e volta à tela cheia](docs/demo.gif)
+![Demo: the video becomes a miniature when switching windows, is dragged, cancelled, brought back and returned to fullscreen](docs/demo.gif)
 
-## Requisitos
+## Requirements
 
-- Sessão X11 (não funciona em Wayland)
-- VLC 3, com a interface padrão (Qt) e o controle por D-Bus ativo, como já vem no Ubuntu
-- Python 3 com PyGObject, dbus-python, GTK 3 e Wnck 3
-- LXQt, para o atalho de teclado e o início automático
-- Opcional: um compositor, como o picom, para o esmaecimento
+- An X11 session (it does not work on Wayland)
+- VLC 3, with the default (Qt) interface and D-Bus control enabled, as shipped by Ubuntu
+- Python 3 with PyGObject, dbus-python, GTK 3 and Wnck 3
+- LXQt, for the keyboard shortcut and autostart
+- Optional: a compositor, such as picom, for the fade effect
 
-No Ubuntu, Lubuntu ou Debian:
+On Ubuntu, Lubuntu or Debian:
 
 ```
 sudo apt install vlc python3-gi python3-dbus gir1.2-gtk-3.0 gir1.2-wnck-3.0 picom
 ```
 
-Testado no Lubuntu 26.04 com LXQt, Openbox 3.6, VLC 3.0.23 e Python 3.14.
+Tested on Lubuntu 26.04 with LXQt, Openbox 3.6, VLC 3.0.23 and Python 3.14.
 
-## Instalação
+## Installation
 
 ```
 ./install.sh
 ```
 
-## Uso
+## Usage
 
-| Ação | Como |
+| Action | How |
 |---|---|
-| Cancelar (pausa e minimiza o VLC) | botão ✕ ou `Ctrl+Alt+V` |
-| Criar ou recuperar a miniatura | `Ctrl+Alt+V` de novo |
-| Voltar ao tamanho original | botão ⤢, duplo clique ou VLC na barra de tarefas |
-| Pausar ou continuar | botão ⏸ |
-| Mover | arrastar |
+| Cancel (pauses and minimizes VLC) | ✕ button or `Ctrl+Alt+V` |
+| Create the miniature or bring it back | `Ctrl+Alt+V` again |
+| Return to the original size | ⤢ button, double click, or VLC in the taskbar |
+| Pause or resume | ⏸ button |
+| Move | drag |
 
-Os botões aparecem ao passar o mouse. O atalho pode ser trocado em Teclas de atalho, no LXQt.
-Vídeo pausado e música não viram miniatura.
+The buttons appear when you hover over the miniature. The shortcut can be changed in LXQt's
+Shortcut Keys settings. Paused videos and music do not become a miniature.
 
-## Ajustes
+## Customization
 
-Tamanho: acrescente `--width 640` ao `Exec` de `~/.config/autostart/vlc-on-corner.desktop`.
-O mínimo é 485, limite do próprio VLC. Reinstalar desfaz esse ajuste.
+Size: add `--width 640` to the `Exec` line of `~/.config/autostart/vlc-on-corner.desktop`.
+The minimum is 485, a limit set by VLC itself. Reinstalling undoes this change.
 
-Transição: os tempos estão em `FADE_OUT`, `FADE_IN` e `SLIDE`, no início de `vlc-on-corner`; edite e
-reinstale. O esmaecimento precisa de um compositor (picom); sem ele, a miniatura só desliza.
+Transition: the timings are in `FADE_OUT`, `FADE_IN` and `SLIDE`, at the top of `vlc-on-corner`;
+edit them and reinstall. The fade needs a compositor (picom); without one, the miniature only
+slides.
 
 ```
-pkill -f bin/vlc-on-corner                      # desligar até o próximo login
-rm ~/.config/autostart/vlc-on-corner.desktop    # não iniciar mais no login
+pkill -f bin/vlc-on-corner                      # turn off until the next login
+rm ~/.config/autostart/vlc-on-corner.desktop    # stop starting at login
 ```
 
-## Limites
+## Limitations
 
-- "Mostrar área de trabalho" (Meta+D) esconde também a miniatura.
-- Se o vídeo terminar em miniatura, o próximo aberto na mesma janela começa em tela cheia.
+- "Show desktop" (Meta+D) also hides the miniature.
+- If a video ends while in the miniature, the next one opened in the same window starts in
+  fullscreen.
 
-## Expansão e contribuições
+## Roadmap and contributing
 
-Hoje o projeto é testado só em LXQt com Openbox, em X11. Contribuições são bem-vindas, em
-especial nestes pontos:
+The project is currently tested only on LXQt with Openbox, on X11. Contributions are welcome,
+especially on these points:
 
-- **Outros ambientes X11 (XFCE, MATE, Cinnamon):** a miniatura usa recursos padrão de janelas e
-  deve funcionar, mas falta testar. O que está preso ao LXQt é a instalação:
-  - `register-shortcut` usa o serviço de atalhos do LXQt. Fora dele, o atalho precisa ser criado
-    nas configurações do sistema, com o comando `vlc-on-corner toggle`.
-  - `install.sh` para com erro quando esse serviço não existe; deveria avisar e continuar.
-  - O início automático é gerado com `OnlyShowIn=LXQt`.
-- **Wayland:** um programa comum não pode ver a janela ativa nem mover a janela de outro. Exige uma
-  implementação por ambiente, como uma extensão do GNOME Shell ou um script do KWin.
-- **Falha intermitente:** com o VLC maximizado, a miniatura já deixou de aparecer uma vez nos
-  testes. A causa é desconhecida; formas de reproduzir ajudam muito.
-- **Limites conhecidos:** os itens da seção acima.
+- **Other X11 environments (XFCE, MATE, Cinnamon):** the miniature uses standard window features
+  and should work, but this has not been tested. What is tied to LXQt is the installation:
+  - `register-shortcut` uses LXQt's shortcut service. Elsewhere, the shortcut has to be created in
+    the system settings, with the command `vlc-on-corner toggle`.
+  - `install.sh` stops with an error when that service is missing; it should warn and continue.
+  - The autostart entry is generated with `OnlyShowIn=LXQt`.
+- **Wayland:** a regular program cannot see the active window or move another program's window. It
+  needs one implementation per environment, such as a GNOME Shell extension or a KWin script.
+- **Intermittent failure:** with VLC maximized, the miniature once failed to appear during testing.
+  The cause is unknown; ways to reproduce it are very helpful.
+- **Known limitations:** the items in the section above.
 
-Para contribuir, abra uma issue ou um pull request. Ao relatar um problema, informe a distribuição,
-o ambiente gráfico, o gerenciador de janelas, a versão do VLC e se ele estava em tela cheia,
-maximizado ou em janela.
+To contribute, open an issue or a pull request. When reporting a problem, include your
+distribution, desktop environment, window manager, VLC version, and whether VLC was in fullscreen,
+maximized or in a regular window.
 
-## Licença
+## License
 
 [MIT](LICENSE)
