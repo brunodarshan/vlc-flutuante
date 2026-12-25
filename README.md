@@ -5,8 +5,6 @@ Vale para trocar de janela, minimizar ou mudar de área de trabalho. Feito para 
 
 ![Demonstração: o vídeo vira miniatura ao trocar de janela, é arrastado, cancelado, recuperado e volta à tela cheia](docs/demo.gif)
 
-<sub>Vídeo da demonstração: [OIIA OIIA (Spinning Cat)](https://www.youtube.com/watch?v=IxX_QHay02M), de W&amp;W, com a gata Ethel. Os direitos são dos respectivos autores; o trecho não é coberto pela licença deste projeto.</sub>
-
 ## Requisitos
 
 - Sessão X11 (não funciona em Wayland)
